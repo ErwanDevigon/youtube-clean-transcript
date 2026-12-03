@@ -1,111 +1,109 @@
-from youtube_transcript_api import YouTubeTranscriptApi, NoTranscriptFound, TranscriptsDisabled
-from youtube_transcript_api.formatters import TextFormatter, JSONFormatter
-import yt_dlp
-import re
+#!/usr/bin/env python3
+"""YouTube Clean Transcript Downloader."""
+
+from __future__ import annotations
+
 import argparse
 import sys
-import json
 from pathlib import Path
-from datetime import datetime
+
+from youtube_transcript.fetch import (
+    DEFAULT_LANGUAGES,
+    TranscriptFetchError,
+    fetch_transcript,
+    format_clean,
+    format_raw_json,
+)
+from youtube_transcript.metadata import MetadataError, fetch_metadata
+from youtube_transcript.save import save_outputs
 
 
-def main():
-    parser = argparse.ArgumentParser(description="🎥 YouTube Clean Transcript Downloader")
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="🎥 YouTube Clean Transcript Downloader"
+    )
     parser.add_argument("--url", "-u", help="YouTube video URL")
-    parser.add_argument("--output", "-o", default="transcripts",
-                        help="Output folder (default: transcripts/)")
-    args = parser.parse_args()
+    parser.add_argument(
+        "url_positional",
+        nargs="?",
+        help="YouTube video URL (positional)",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        default="transcripts",
+        help="Output folder (default: transcripts/)",
+    )
+    parser.add_argument(
+        "--lang",
+        "-l",
+        action="append",
+        dest="languages",
+        help="Preferred transcript language (repeatable). "
+        "Default: en, fr, en-US",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
 
     print("🎥 YouTube Transcript Downloader (Clean + Raw + Info)")
     print("=" * 65)
 
-    # Get the URL
-    if args.url:
-        video_url = args.url.strip()
-    else:
+    video_url = (args.url or args.url_positional or "").strip()
+    if not video_url:
         video_url = input("\nPaste the YouTube video URL here:\n> ").strip()
-
     if not video_url:
         print("❌ No URL provided. Exiting.")
-        sys.exit(1)
+        return 1
 
-    # Fetch metadata
+    languages = tuple(args.languages) if args.languages else DEFAULT_LANGUAGES
+    output_dir = Path(args.output).expanduser()
+
     print("🔍 Fetching title and metadata...")
     try:
-        with yt_dlp.YoutubeDL({'quiet': True, 'no_warnings': True}) as ydl:
-            info = ydl.extract_info(video_url, download=False)
-            title = info.get('title', 'transcript')
-            video_id = info['id']
-    except Exception as e:
-        print(f"❌ Error while fetching title: {e}")
-        sys.exit(1)
+        meta = fetch_metadata(video_url)
+    except MetadataError as e:
+        print(f"❌ {e}")
+        return 1
 
-    # Clean title for filename
-    safe_title = re.sub(r'[\\/*?:"<>|]', '', title)
-    safe_title = re.sub(r'\s+', ' ', safe_title).strip()[:150]
-
-    print(f"📹 Video: {title}")
-
-    # Create output directory
-    output_dir = Path(args.output)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    # === Fetch transcript ===
+    print(f"📹 Video: {meta.title}")
     print("📝 Fetching transcript...")
+
     try:
-        yt_api = YouTubeTranscriptApi()
-        transcript = yt_api.fetch(video_id, languages=['en', 'fr', 'en-US'])
-
-        # ==================== VIDEO INFO JSON ====================
-        video_info = {
-            "video_url": video_url,
-            "video_id": video_id,
-            "title": title,
-            "safe_title": safe_title,
-            "download_date": datetime.now().isoformat(),
-            "language_codes": ['en', 'fr', 'en-US']
-        }
-
-        info_file = output_dir / f"{safe_title}_info.json"
-        with open(info_file, "w", encoding="utf-8") as f:
-            json.dump(video_info, f, ensure_ascii=False, indent=2)
-
-        # ==================== RAW TRANSCRIPT ====================
-        raw_file = output_dir / f"{safe_title}_raw.json"
-        json_formatter = JSONFormatter()
-        with open(raw_file, "w", encoding="utf-8") as f:
-            f.write(json_formatter.format_transcript(transcript, indent=2))
-
-        # ==================== CLEAN TRANSCRIPT ====================
-        text_formatter = TextFormatter()
-        clean_text = text_formatter.format_transcript(transcript)
-
-        clean_file = output_dir / f"{safe_title}.txt"
-        
-        header = f"""# {title}
-URL: {video_url}
-Video ID: {video_id}
-
----
-
-"""
-        clean_file.write_text(header + clean_text, encoding="utf-8")
-
-        # ==================== Success ====================
-        print(f"\n===TRANSCRIPT_FILE:{clean_file.absolute()}===")
-        print(f"\n✅ Success!")
-        print(f"   📄 Clean transcript     → {clean_file.name}")
-        print(f"   📊 Raw transcript       → {raw_file.name}")
-        print(f"   ℹ️  Info file           → {info_file.name}")
-        print(f"   ≈ {len(clean_text.split())} words")
-        print(f"   📁 Folder: {output_dir.resolve()}")
-        
-    except (NoTranscriptFound, TranscriptsDisabled) as e:
-        print(f"❌ No transcript available: {e}")
-    except Exception as e:
-        print(f"❌ Unexpected error: {e}")
+        transcript = fetch_transcript(meta.video_id, languages=languages)
+        clean_text = format_clean(transcript)
+        raw_json = format_raw_json(transcript)
+        outputs = save_outputs(
+            output_dir=output_dir,
+            meta=meta,
+            clean_text=clean_text,
+            raw_json=raw_json,
+            languages=languages,
+        )
+    except TranscriptFetchError as e:
+        print(f"❌ {e}")
         print("💡 Tip: the video must have subtitles (auto or manual).")
+        return 1
+    except OSError as e:
+        print(f"❌ Failed to write outputs: {e}")
+        return 1
+
+    if not clean_text.strip():
+        print("❌ Transcript downloaded but empty.")
+        return 1
+
+    # Machine-readable marker for rezmyt / other callers
+    print(f"\n===TRANSCRIPT_FILE:{outputs.clean_file.resolve()}===")
+    print("\n✅ Success!")
+    print(f"   📄 Clean transcript     → {outputs.clean_file.name}")
+    print(f"   📊 Raw transcript       → {outputs.raw_file.name}")
+    print(f"   ℹ️  Info file           → {outputs.info_file.name}")
+    print(f"   ≈ {outputs.word_count} words")
+    print(f"   📁 Folder: {output_dir.resolve()}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

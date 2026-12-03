@@ -1,6 +1,6 @@
 [project]
 name = "youtube-clean-transcript"
-version = "0.1.0"
+version = "0.2.0"
 description = "Outil pour obtenir un transcript propre d'une vidéo YouTube"
 readme = "README.md"
 requires-python = ">=3.8"

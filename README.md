@@ -11,6 +11,8 @@ A clean and simple Python tool to download **well-formatted transcripts** (auto-
 - Cleans and formats the text nicely
 - Saves both a clean `.txt` version and a raw JSON version
 - Creates a lightweight `_info.json` with video metadata (URL, ID, title, date…)
+- Prints `===TRANSCRIPT_FILE:...===` for tooling (e.g. rezmyt)
+- Non-zero exit on failure (no silent fake success)
 - Friendly command-line interface with alias support
 
 ---
@@ -43,6 +45,9 @@ getyt https://youtu.be/v4F1gFy-hqg
 
 # Specify output folder
 getyt https://youtu.be/v4F1gFy-hqg --output ~/MyTranscripts
+
+# Prefer French subtitles first
+getyt https://youtu.be/v4F1gFy-hqg -l fr -l en
 ```
 
 ## Recommended Alias
@@ -52,21 +57,9 @@ Add this to your `~/.zshrc` or `~/.bash_aliases`:
 ```bash
 getyt() {
     local project_dir="$HOME/Projets/youtube-clean-transcript"
-    
-    # Check if venv exists
-    if [[ ! -d "$project_dir/venv" ]]; then
-        echo "❌ Virtual environment not found for youtube-clean-transcript."
-        echo "   Please create it with:"
-        echo "   cd $project_dir && python3 -m venv venv && source venv/bin/activate && pip install -e ."
-        return 1
-    fi
-
-    # Run in a clean subshell
-    (
-        cd "$project_dir"
-        source venv/bin/activate
-        youtube-transcript "$@"
-    )
+    cd "$project_dir"
+    source venv/bin/activate
+    youtube-transcript "$@"
 }
 ```
 
